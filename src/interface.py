@@ -260,8 +260,6 @@ class CacheSimuladorGUI:
         tk.Frame(self.root, bg="#1f2937", height=4).pack(
             side=tk.BOTTOM, fill=tk.X
         )
-
-        scrollbar.config(command=self.txt_term.yview)
         
     def _preencher_campos_parametros(self):
         ctrl = self.ctrl_var.get()
