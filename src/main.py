@@ -770,13 +770,7 @@ def main():
             f"{_fmt_num(m['e_max']):>7s}"
         )
 
-    print("\nArquivos gerados na pasta 'data/':")
-    print("- simulacao_cache_comparacao.png")
-    print("- lgr_controladores.png")
-    print("- bode_p.png, bode_pi.png, bode_pd.png, bode_pid.png")
-    print("- comparacao_controladores.csv")
-    print("- sensibilidade_ruido_medicao.png")
-
+    print("\CABO, arquivos na pasta 'data/':")
 
 if __name__ == "__main__":
     main()
