@@ -615,104 +615,148 @@ def _salvar_tabela_comparativa(metrics: dict, output_path: Path):
                 "fracao_saturada": m["saturation_fraction"],
             })
 
-# Ensaio ilustrativo da sensibilidade ao ruido na medicao de x
-def generate_noise_analysis(output_dir="data", ctrl_type="PID", noise_levels=(0.0, 1.0, 3.0, 5.0)):
+# Ensaio ilustrativo da sensibilidade ao ruido na medicao de x.
+# Os dois graficos sao salvos em arquivos separados para uso direto no relatorio.
+def generate_noise_analysis(
+    output_dir="data",
+    ctrl_type="PID",
+    noise_levels=(0.0, 1.0, 3.0, 5.0),
+):
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     nome = _validar_controlador(ctrl_type)
 
-    fig, (ax_x, ax_ec) = plt.subplots(2, 1, figsize=(10, 7), sharex=True)
+    simulacoes = []
     for sigma in noise_levels:
         params = dict(PARAMS_PADRAO)
         params["measurement_noise_std"] = float(sigma)
         params["random_seed"] = RANDOM_SEED
-        sim = simulate_controller(nome, GANHOS_PADRAO[nome], params)
-        ax_x.plot(sim["t"], sim["x_measured"], linewidth=1.0, label=f"σ = {sigma:g} MB")
-        ax_ec.plot(sim["t"], sim["ec"], linewidth=1.0, label=f"σ = {sigma:g} MB")
+        simulacoes.append((float(sigma), simulate_controller(nome, GANHOS_PADRAO[nome], params)))
 
-    ax_x.axhline(XR_TARGET, color="black", linestyle="--", linewidth=0.9, label="Referência")
-    ax_x.axvline(T_PERT, color="gray", linestyle=":", linewidth=0.9)
-    ax_x.set_ylabel("Reducao medida [MB]")
-    ax_x.set_title(f"Sensibilidade ao ruido de medicao — controlador {nome}")
-    ax_x.grid(True, alpha=0.3)
-    ax_x.legend(fontsize=8, ncol=3)
-
-    ax_ec.axvline(T_PERT, color="gray", linestyle=":", linewidth=0.9)
-    ax_ec.axhline(EC_MIN, color="red", linestyle=":", linewidth=0.8)
-    ax_ec.axhline(EC_MAX, color="red", linestyle="--", linewidth=0.8)
-    ax_ec.set_ylabel("Remocao solicitada [MB/s]")
-    ax_ec.set_xlabel("Tempo [s]")
-    ax_ec.grid(True, alpha=0.3)
-    ax_ec.legend(fontsize=8, ncol=3)
-
+    # Ruido na reducao medida.
+    fig, ax = plt.subplots(figsize=(8.5, 4.8))
+    for sigma, sim in simulacoes:
+        ax.plot(
+            sim["t"], sim["x_measured"], linewidth=1.0,
+            label=f"σ = {sigma:g} MB",
+        )
+    ax.axhline(XR_TARGET, color="black", linestyle="--", linewidth=0.9, label="Referência")
+    ax.axvline(T_PERT, color="gray", linestyle=":", linewidth=0.9, label="Perturbação")
+    ax.set_title(f"Sensibilidade ao ruído de medição — controlador {nome}")
+    ax.set_xlabel("Tempo [s]")
+    ax.set_ylabel("Redução medida [MB]")
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=8, ncol=3)
     fig.tight_layout()
-    fig.savefig(out / "sensibilidade_ruido_medicao.png", dpi=160)
+    fig.savefig(out / "ruido_medicao_x.png", dpi=200, bbox_inches="tight")
     plt.close(fig)
 
-# Gera comparacao temporal, LGR, Bode, tabela CSV e ensaio de ruido
-def generate_analysis_plots(output_dir="data"):
+    # Efeito do ruido sobre a taxa de remocao solicitada.
+    fig, ax = plt.subplots(figsize=(8.5, 4.8))
+    for sigma, sim in simulacoes:
+        ax.plot(
+            sim["t"], sim["ec"], linewidth=1.0,
+            label=f"σ = {sigma:g} MB",
+        )
+    ax.axvline(T_PERT, color="gray", linestyle=":", linewidth=0.9, label="Perturbação")
+    ax.axhline(EC_MIN, color="red", linestyle=":", linewidth=0.8, label="Limite inferior")
+    ax.axhline(EC_MAX, color="red", linestyle="--", linewidth=0.8, label="Limite superior")
+    ax.set_title(f"Comando de remoção sob ruído — controlador {nome}")
+    ax.set_xlabel("Tempo [s]")
+    ax.set_ylabel("Remoção solicitada [MB/s]")
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=8, ncol=3)
+    fig.tight_layout()
+    fig.savefig(out / "ruido_medicao_ec.png", dpi=200, bbox_inches="tight")
+    plt.close(fig)
+
+
+# Gera os graficos em arquivos individuais, alem da tabela CSV comparativa.
+def generate_analysis_plots(output_dir="data", csv_output_dir="data"):
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
+    csv_out = Path(csv_output_dir)
+    csv_out.mkdir(parents=True, exist_ok=True)
 
     nomes = ["P", "PI", "PD", "PID"]
     sims = {nome: simulate_controller(nome) for nome in nomes}
     metrics = {nome: compute_metrics(sims[nome], nome) for nome in nomes}
-
-    # Respostas temporais: reducao, ocupacao e taxas solicitada/efetiva.
-    fig, axes = plt.subplots(3, 1, figsize=(11, 11), sharex=True)
     cores = plt.rcParams["axes.prop_cycle"].by_key()["color"]
+
+    # Resposta temporal: reducao da ocupacao.
+    fig, ax = plt.subplots(figsize=(8.5, 4.8))
     for i, nome in enumerate(nomes):
-        cor = cores[i % len(cores)]
         sim = sims[nome]
-        axes[0].plot(sim["t"], sim["x"], color=cor, label=nome)
-        axes[1].plot(sim["t"], sim["q"], color=cor, label=nome)
-        axes[2].plot(sim["t"], sim["ec"], color=cor, linestyle="-", label=f"{nome}: solicitada")
-        axes[2].plot(sim["t"], sim["e"], color=cor, linestyle="--", alpha=0.85,
-                     label=f"{nome}: efetiva")
+        ax.plot(sim["t"], sim["x"], color=cores[i % len(cores)], label=nome)
+    ax.axhline(XR_TARGET, color="black", linestyle="--", linewidth=1.0, label="Referência")
+    ax.axvline(T_PERT, color="gray", linestyle=":", linewidth=1.0, label="Perturbação")
+    ax.set_title("Redução da ocupação")
+    ax.set_xlabel("Tempo [s]")
+    ax.set_ylabel("Redução x(t) [MB]")
+    ax.grid(True, alpha=0.3)
+    ax.legend(ncol=3, fontsize=8)
+    fig.tight_layout()
+    fig.savefig(out / "simulacao_reducao_x.png", dpi=200, bbox_inches="tight")
+    plt.close(fig)
 
-    axes[0].axhline(XR_TARGET, color="black", linestyle="--", linewidth=1.0, label="Referência")
-    axes[0].axvline(T_PERT, color="gray", linestyle=":", linewidth=1.0, label="Perturbacao")
-    axes[0].set_ylabel("Reducao x(t) [MB]")
-    axes[0].legend(ncol=3, fontsize=8)
-
+    # Resposta temporal: ocupacao fisica do cache.
+    fig, ax = plt.subplots(figsize=(8.5, 4.8))
     q_ref = Q_INIT - XR_TARGET
-    axes[1].axhline(q_ref, color="black", linestyle="--", linewidth=1.0,
-                    label=f"Referência ({q_ref:.0f} MB)")
-    axes[1].axhline(Q_MAX, color="red", linestyle=":", linewidth=0.9, label="Capacidade maxima")
-    axes[1].axvline(T_PERT, color="gray", linestyle=":", linewidth=1.0)
-    axes[1].set_ylabel("Ocupacao q(t) [MB]")
-    axes[1].legend(ncol=3, fontsize=8)
-
-    axes[2].axhline(EC_MIN, color="red", linestyle=":", linewidth=0.8, label="Limite inferior")
-    axes[2].axhline(EC_MAX, color="red", linestyle="--", linewidth=0.8, label="Limite superior")
-    axes[2].axvline(T_PERT, color="gray", linestyle=":", linewidth=1.0)
-    axes[2].set_ylabel("Remocao [MB/s]")
-    axes[2].set_xlabel("Tempo [s]")
-    axes[2].legend(ncol=3, fontsize=7)
-    for ax in axes:
-        ax.grid(True, alpha=0.3)
+    for i, nome in enumerate(nomes):
+        sim = sims[nome]
+        ax.plot(sim["t"], sim["q"], color=cores[i % len(cores)], label=nome)
+    ax.axhline(q_ref, color="black", linestyle="--", linewidth=1.0,
+               label=f"Referência ({q_ref:.0f} MB)")
+    ax.axhline(Q_MAX, color="red", linestyle=":", linewidth=0.9, label="Capacidade máxima")
+    ax.axvline(T_PERT, color="gray", linestyle=":", linewidth=1.0, label="Perturbação")
+    ax.set_title("Ocupação física do cache")
+    ax.set_xlabel("Tempo [s]")
+    ax.set_ylabel("Ocupação q(t) [MB]")
+    ax.grid(True, alpha=0.3)
+    ax.legend(ncol=3, fontsize=8)
     fig.tight_layout()
-    fig.savefig(out / "simulacao_cache_comparacao.png", dpi=160)
+    fig.savefig(out / "simulacao_ocupacao_q.png", dpi=200, bbox_inches="tight")
     plt.close(fig)
 
-    # LGR dos sistemas compensados.
-    fig, axes = plt.subplots(2, 2, figsize=(11, 9))
-    for ax, nome in zip(axes.flat, nomes):
+    # Resposta temporal: taxas solicitada e efetiva do atuador.
+    fig, ax = plt.subplots(figsize=(9.0, 5.0))
+    for i, nome in enumerate(nomes):
+        sim = sims[nome]
+        cor = cores[i % len(cores)]
+        ax.plot(sim["t"], sim["ec"], color=cor, linestyle="-",
+                label=f"{nome}: solicitada")
+        ax.plot(sim["t"], sim["e"], color=cor, linestyle="--", alpha=0.85,
+                label=f"{nome}: efetiva")
+    ax.axhline(EC_MIN, color="red", linestyle=":", linewidth=0.8, label="Limite inferior")
+    ax.axhline(EC_MAX, color="red", linestyle="--", linewidth=0.8, label="Limite superior")
+    ax.axvline(T_PERT, color="gray", linestyle=":", linewidth=1.0, label="Perturbação")
+    ax.set_title("Taxas de remoção solicitada e efetiva")
+    ax.set_xlabel("Tempo [s]")
+    ax.set_ylabel("Remoção [MB/s]")
+    ax.grid(True, alpha=0.3)
+    ax.legend(ncol=3, fontsize=7)
+    fig.tight_layout()
+    fig.savefig(out / "simulacao_remocao_ec_e.png", dpi=200, bbox_inches="tight")
+    plt.close(fig)
+
+    # Lugar geometrico das raizes
+    for nome in nomes:
         _, malha = build_open_loop(nome)
+        fig, ax = plt.subplots(figsize=(7.2, 5.2))
         plot_root_locus(ax, malha, f"LGR — sistema compensado ({nome})")
-    fig.tight_layout()
-    fig.savefig(out / "lgr_controladores.png", dpi=160)
-    plt.close(fig)
+        fig.tight_layout()
+        fig.savefig(out / f"lgr_{nome.lower()}.png", dpi=200, bbox_inches="tight")
+        plt.close(fig)
 
-    # Diagramas de Bode individuais.
+    # Diagramas de Bode
     for nome in nomes:
         _, malha = build_open_loop(nome)
         gm, pm, w, magnitude, fase = margins_from_ol(malha)
-        fig, (axm, axp) = plt.subplots(2, 1, figsize=(8, 6), sharex=True)
+        fig, (axm, axp) = plt.subplots(2, 1, figsize=(8.0, 5.8), sharex=True)
         axm.semilogx(w, magnitude)
         axm.axhline(0.0, color="red", linestyle="--", linewidth=0.9)
         axm.set_ylabel("Magnitude [dB]")
-        axm.set_title(f"Bode — {nome} | MF = {pm:.2f}° | MG = {gm:.2f} dB")
+        axm.set_title(f"Bode — {nome} | MF = {pm:.2f}° | MG = {_fmt_num(gm)} dB")
         axm.grid(True, which="both", alpha=0.3)
         axp.semilogx(w, fase)
         axp.axhline(-180.0, color="red", linestyle="--", linewidth=0.9)
@@ -720,13 +764,18 @@ def generate_analysis_plots(output_dir="data"):
         axp.set_ylabel("Fase [graus]")
         axp.grid(True, which="both", alpha=0.3)
         fig.tight_layout()
-        fig.savefig(out / f"bode_{nome.lower()}.png", dpi=160)
+        fig.savefig(out / f"bode_{nome.lower()}.png", dpi=200, bbox_inches="tight")
         plt.close(fig)
 
-    _salvar_tabela_comparativa(metrics, out / "comparacao_controladores.csv")
+    _salvar_tabela_comparativa(metrics, csv_out / "comparacao_controladores.csv")
     generate_noise_analysis(out)
-    return sims, metrics
 
+    arquivos_gerados = sorted(p.name for p in out.glob("*.png"))
+    print(f"\nFiguras salvas em: {out.resolve()}")
+    for nome_arquivo in arquivos_gerados:
+        print(f"  - {nome_arquivo}")
+    print(f"Tabela CSV salva em: {(csv_out / 'comparacao_controladores.csv').resolve()}")
+    return sims, metrics
 
 def _fmt_num(valor, casas=2):
     if valor is None or not np.isfinite(valor):
@@ -770,7 +819,7 @@ def main():
             f"{_fmt_num(m['e_max']):>7s}"
         )
 
-    print("\CABO, arquivos na pasta 'data/':")
+    print("\nExecução concluída. Consulte as pastas data/ e data/.")
 
 if __name__ == "__main__":
     main()
